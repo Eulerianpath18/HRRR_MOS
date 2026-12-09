@@ -1,0 +1,7 @@
+{
+  "prediction_rows": 4065690,
+  "replicates": 500,
+  "uncertainty": "Paired seven-day block bootstrap over all stations within a block; intervals require at least eight blocks.",
+  "seed_summary": "Means and sample standard deviations across independent training seeds, no best-seed selection.",
+  "timing": "Fixed forward timings exclude input loading. Sequential policy timings include local IO; do not compare these as equal latency scopes."
+}

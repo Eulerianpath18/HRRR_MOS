@@ -1,0 +1,31 @@
+{
+  "selected_ids": [
+    "direct_full_hybrid_lr0.0003_seed11",
+    "direct_full_hybrid_lr0.0003_seed29",
+    "direct_full_hybrid_lr0.0003_seed47",
+    "direct_masked_hybrid_lr0.0003_seed11",
+    "direct_masked_hybrid_lr0.0003_seed29",
+    "direct_masked_hybrid_lr0.0003_seed47",
+    "direct_numeric_mlp_lr0.0003_seed11",
+    "direct_numeric_mlp_lr0.0003_seed29",
+    "direct_numeric_mlp_lr0.0003_seed47",
+    "direct_overview_hybrid_lr0.0003_seed11",
+    "direct_overview_hybrid_lr0.0003_seed29",
+    "direct_overview_hybrid_lr0.0003_seed47",
+    "mos_full_hybrid_lr0.001_seed11",
+    "mos_full_hybrid_lr0.001_seed29",
+    "mos_full_hybrid_lr0.001_seed47",
+    "mos_masked_hybrid_lr0.001_seed11",
+    "mos_masked_hybrid_lr0.001_seed29",
+    "mos_masked_hybrid_lr0.001_seed47",
+    "mos_numeric_mlp_lr0.001_seed11",
+    "mos_numeric_mlp_lr0.001_seed29",
+    "mos_numeric_mlp_lr0.001_seed47",
+    "mos_overview_hybrid_lr0.001_seed11",
+    "mos_overview_hybrid_lr0.001_seed29",
+    "mos_overview_hybrid_lr0.001_seed47"
+  ],
+  "criterion": "Lowest mean validation MSE across all configured seeds",
+  "data_id": "351520bcd580abf070a5",
+  "identity": "b25e285f411ac6cbb476"
+}

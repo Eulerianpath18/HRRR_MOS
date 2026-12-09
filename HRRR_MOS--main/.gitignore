@@ -1,0 +1,27 @@
+# Local environments and editor files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+# Private settings, credentials and run outputs
+.env
+.env.*
+*.pem
+*.key
+*.log
+slurm-*.out
+data/
+runs/
+logs/
+*.partial
+*.joblib
+# Keep only the intentionally published portable model bundles
+*.pt
+!hrrr_goes_preprocessing/gui_models/*.pt

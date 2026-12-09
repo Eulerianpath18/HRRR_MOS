@@ -1,0 +1,28 @@
+{
+  "bundles": [
+    "direct_full_hybrid_lr0.0003_seed11.pt",
+    "direct_full_hybrid_lr0.0003_seed29.pt",
+    "direct_full_hybrid_lr0.0003_seed47.pt",
+    "direct_masked_hybrid_lr0.0003_seed11.pt",
+    "direct_masked_hybrid_lr0.0003_seed29.pt",
+    "direct_masked_hybrid_lr0.0003_seed47.pt",
+    "direct_numeric_mlp_lr0.0003_seed11.pt",
+    "direct_numeric_mlp_lr0.0003_seed29.pt",
+    "direct_numeric_mlp_lr0.0003_seed47.pt",
+    "direct_overview_hybrid_lr0.0003_seed11.pt",
+    "direct_overview_hybrid_lr0.0003_seed29.pt",
+    "direct_overview_hybrid_lr0.0003_seed47.pt",
+    "mos_full_hybrid_lr0.001_seed11.pt",
+    "mos_full_hybrid_lr0.001_seed29.pt",
+    "mos_full_hybrid_lr0.001_seed47.pt",
+    "mos_masked_hybrid_lr0.001_seed11.pt",
+    "mos_masked_hybrid_lr0.001_seed29.pt",
+    "mos_masked_hybrid_lr0.001_seed47.pt",
+    "mos_numeric_mlp_lr0.001_seed11.pt",
+    "mos_numeric_mlp_lr0.001_seed29.pt",
+    "mos_numeric_mlp_lr0.001_seed47.pt",
+    "mos_overview_hybrid_lr0.001_seed11.pt",
+    "mos_overview_hybrid_lr0.001_seed29.pt",
+    "mos_overview_hybrid_lr0.001_seed47.pt"
+  ]
+}

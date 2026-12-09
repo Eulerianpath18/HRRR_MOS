@@ -1,0 +1,294 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.88in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,array}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{placeins}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../results/paper_figures/}{../results/report_figures/}{../results/}}
+\setlength{\parindent}{1.15em}
+\setlength{\parskip}{0pt}
+\linespread{1.06}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\degC}{\ensuremath{^\circ\mathrm{C}}}
+\newcommand{\RMSE}{\operatorname{RMSE}}
+\title{Station temperature post-processing of HRRR forecasts with GOES imagery and budgeted feature acquisition}
+\author{}
+\date{November 2026}
+\begin{document}
+\maketitle
+\vspace{-2em}
+\begin{abstract}
+We investigate station-level forecasts of 2-m air temperature at leads of 6, 12, 24, and 48 hours. A retrospective archive combines High-Resolution Rapid Refresh (HRRR) forecasts, station observations, and GOES-16 infrared imagery for 2021--2024. We compare direct neural prediction, neural model-output statistics (MOS), statistical corrections, and an acquisition policy that selects optional inputs under a budget. Predictors are fitted on 2021--2022, selected on 2023, and evaluated on 2024; two stations are withheld from all fitting. On 28,835 temporal-test cases, a numerical MOS multilayer perceptron obtains 2.108\,\degC\ RMSE, compared with 2.302\,\degC\ for HRRR and 2.233\,\degC\ for station--lead bias correction. On 5,620 cases from the two excluded stations, a MOS model with a coarse C13 image obtains 2.126\,\degC\ RMSE, compared with 2.315\,\degC\ for HRRR. The larger image models and the learned acquisition policy offer no clear aggregate advantage over their simpler comparators. The results support the use of residual neural correction on this archive and motivate more stringent comparisons of satellite value, spatial transfer, and acquisition cost.
+\end{abstract}
+
+\section{Introduction}
+A numerical weather prediction forecast contains dynamical information that a single station history cannot readily reconstruct. It can nevertheless exhibit systematic, location- and lead-dependent error. The central task in this study is to correct an HRRR 2-m temperature forecast using observations available at initialization, a small set of additional HRRR fields, and GOES infrared imagery. The corresponding methodological question is whether satellite context and budgeted access to optional features improve the correction enough to justify their complexity. HRRR is an operational convection-allowing forecast system \cite{hrrr}; the two GOES Advanced Baseline Imager bands used here are the C13 clean longwave window and C08 upper-level water-vapour channel \cite{abi}.
+
+This project required a full historical archive and a multi-configuration training study. We used the University of Calgary Advanced Research Computing (ARC) cluster for monthly source imports, quality checks, PyTorch training, model selection, evaluation, and report generation. The import ran as a CPU job array, while the neural configurations ran in the \texttt{gpu-a100} partition. Slurm dependencies enforced stage order; progress files, model checkpoints, and completion markers made interrupted jobs resumable. A small synthetic workflow and a real-source availability check preceded the full import. The dataset was accepted after recorded source failures were evaluated under the configured quality policy. These computing arrangements enabled the experiment; they do not change its retrospective nature or make its input timestamps exact operational arrival records.
+
+We make three comparisons. First, we assess learned residual correction against raw HRRR and conventional baselines. Second, we examine a compact C13 overview and larger optional image crops, including transfer to two geographically withheld stations. Third, we evaluate a sequential acquisition rule relative to fixed and random choices using a stated proxy budget. All test numbers refer to a fixed 2024 cohort. Subsequent model development informed by these numbers will require another untouched evaluation set.
+
+\section{Archive and preprocessing}
+\subsection{Cases, labels, and source quality}
+A case is indexed by station $x$, forecast initialization $t$, and lead $h\in\{6,12,24,48\}$ hours. The archive plan covers 12 stations, 00 and 12 UTC cycles, and the four calendar years 2021--2024. It contains 140,256 planned station--cycle--lead rows and 138,281 labelled rows after import. The accepted quality report records 39 source failures: 24 image patches below the validity threshold, 14 missing eligible satellite scenes, and one station-observation source failure. Cases lacking a valid label do not enter supervised metrics. The historical HRRR fields, GOES scenes, and station reports were imported through the project pipeline; the station source is the Iowa Environmental Mesonet ASOS archive \cite{iem}.
+
+The intended input cut-off is initialization time with a ten-minute observation-arrival margin. Historical station lags at 3, 6, and 24 hours use a 90-minute matching tolerance. GOES scan and creation times must satisfy their configured lookback and availability margins. HRRR forecast issue time is approximated by a 90-minute post-initialization delay; labels are matched within 20 minutes of forecast valid time. These rules provide a consistent retrospective time ordering. Historical IEM receipt times and report revisions are not fully reconstructed, so the study cannot assert that every input would have been present in a live forecast at exactly the modelled cut-off.
+
+Core inputs consist of station coordinates, initialization hour and annual phase encoded cyclically, lead, most recent observed temperature and its age, and HRRR 2-m temperature for MOS. Optional numerical groups contain observation lags, HRRR 10-m wind components, and HRRR dewpoint. Each numerical input is accompanied by an explicit validity indicator. Figure~\ref{fig:stations} shows the geographic scope and the two withheld stations.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.62\linewidth]{station_locations.png}
+\caption{Coordinates of the twelve stations in the experiment. IML and LBF were excluded from predictor and policy fitting and evaluated in 2024. This coordinate plot is provided for orientation; it is not a geographic projection.}
+\label{fig:stations}
+\end{figure}
+
+\subsection{Satellite context and examples}
+GOES C13 and C08 brightness temperatures are reprojected to station-centred 1,600\,km squares on an 800$\times$800 cache grid. Source quality flags and spatial validity become masks. The context widths at leads 6, 12, 24, and 48 hours are 400, 800, 1,200, and 1,600\,km, respectively; the corresponding local C13 widths are half as large. Image actions are resampled to 128$\times$128 pixels. Hybrid models also receive a 32$\times$32 C13 overview. All these widths are fixed design choices. The C13 overview is mandatory for hybrid profiles and is excluded from the optional-action budget.
+
+Figure~\ref{fig:goes2025} shows two actual 800$\times$800 reprojected inputs for a Denver source check at the 2025-08-01 00 UTC initialization. It is a later GOES-19 smoke test of the input pipeline and is outside the 2021--2024 experiment. A smaller GOES-16 preflight example from 2021 is bundled with the project. The panels demonstrate the data format and masks; they are not drawn from the full ARC training archive. The color scales are brightness temperature in kelvin, which is distinct from station air temperature in degrees Celsius.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{goes_2025_denver.png}
+\caption{Actual GOES-19 C13 and C08 inputs from the Denver 2025-08-01 source check, reprojected to 800$\times$800 pixels. Invalid pixels are masked. These scenes postdate the training and evaluation archive and serve only as examples of the input representation.}
+\label{fig:goes2025}
+\end{figure}
+
+\section{Predictive model}
+\subsection{Targets and standardized inputs}
+Let $H_i$ be HRRR temperature for case $i$, and let $Y_i$ be the eligible station observation at its valid time. Direct prediction fits $Y_i$; MOS fits the forecast error $E_i=Y_i-H_i$. For a model output $f_\theta(S_i)$ from visible state $S_i$, the two final predictions are
+\begin{equation}
+\widehat Y_i^{\mathrm{direct}}=f_\theta(S_i),\qquad
+\widehat Y_i^{\mathrm{MOS}}=H_i+f_\theta(S_i).
+\label{eq:forecast}
+\end{equation}
+
+In the MOS task, HRRR enters the numerical core and is also the additive anchor in Eq.~\eqref{eq:forecast}; the learned output is an error correction. Both tasks are scored against $Y_i$ in degrees Celsius.
+
+For numerical feature $j$, the mean $\mu_j$ and standard deviation $\sigma_j$ are estimated from the predictor-fitting partition. With finite-value mask $m_{ij}$, the standardized input is
+\begin{equation}
+z_{ij}=\begin{cases}(x_{ij}-\mu_j)/\sigma_j,&m_{ij}=1,\\0,&m_{ij}=0.\end{cases}
+\label{eq:numeric}
+\end{equation}
+
+The validity mask accompanies $z_{ij}$ so missingness remains distinguishable from a measured feature at its training mean. A satellite brightness temperature $K$ is mapped to $(K-250)/50$ on valid pixels; invalid pixels are zeroed and supplied as a second image channel. Scaling parameters are fitted without validation or test data.
+
+\subsection{Convolutional encoding and fusion}
+Each image encoder accepts a pixel-value channel and its validity channel. It applies three stride-two convolutions with output widths 16, 32, and 32, followed by adaptive global averaging and a learned 32-to-16 linear projection. The first two convolutions have group normalization and SiLU nonlinearities; the third has SiLU. The same architecture handles the 32$\times$32 overview and 128$\times$128 optional crops, with separate learned weights for each action. Figure~\ref{fig:cnn} gives the spatial dimensions. Embeddings are learned jointly with the forecast head.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[>=Latex,scale=1,transform shape,
+ map/.style={draw=blue!65!black,fill=blue!7,line width=.65pt},
+ op/.style={font=\footnotesize,align=center},every node/.style={font=\small}]
+\foreach \x/\s/\lab/\n in {0/1.7/Input/2,3.1/1.45/Conv 1/16,6.2/1.20/Conv 2/32,9.3/.95/Conv 3/32}{
+  \foreach \k in {2,1,0}{\draw[map] (\x+\k*.11,\k*.11) rectangle ++(\s,\s);}
+  \node[below=5pt] at (\x+\s/2,-.12) {\lab};
+  \node[above=5pt] at (\x+\s/2,\s+.26) {\n\ channels};
+}
+\draw[->,thick] (1.95,.94)--(2.83,.94);
+\draw[->,thick] (4.84,.80)--(5.90,.80);
+\draw[->,thick] (7.82,.72)--(9.02,.72);
+\draw[->,thick] (10.65,.58)--(11.45,.58);
+\node[draw,rounded corners=2pt,fill=orange!12,minimum width=1.25cm,minimum height=1cm,align=center] (pool) at (12.2,.58) {global\\pool};
+\draw[->,thick] (pool.east)--++(.6,0);
+\node[draw,rounded corners=2pt,fill=green!10,minimum width=1.25cm,minimum height=1cm,align=center] at (14.05,.58) {linear\\16-D};
+\end{tikzpicture}
+\caption{Image-encoder structure. The two input channels are normalized brightness temperature and a valid-pixel mask. The three stride-two kernels are $5\times5$, $3\times3$, and $3\times3$; successive spatial widths are $N$, $N/2$, $N/4$, and $N/8$ for $N=32$ or 128. Adaptive pooling produces a fixed-size embedding.}
+\label{fig:cnn}
+\end{figure}
+
+Let $q_{ia}\in\{0,1\}$ indicate whether optional group $a$ has been acquired. A numerical group contributes $[q_{ia}z_{ia},q_{ia}m_{ia},q_{ia}]$ to the fused representation. An image group contributes $[\widetilde\phi_{ia},q_{ia}\overline M_{ia},q_{ia}]$, where $\overline M$ is its valid-pixel fraction. Its 16-dimensional embedding $\widetilde\phi_{ia}$ equals the CNN output only if the group has been acquired and contains valid pixels; otherwise it is zero. Inference skips the CNN for unacquired images. The overview contributes its embedding and a presence indicator whenever a hybrid profile is used.
+
+The fused vector is passed through two fully connected layers of widths 128 and 64, each with SiLU and dropout probability 0.1, and then a scalar linear output. Figure~\ref{fig:architecture} separates mandatory inputs, optionally revealed groups, and the MOS residual connection. The numerical MLP omits the image branches, the overview hybrid uses only the overview image, and the full and masked hybrids can include optional image branches.
+
+
+
+\subsection{Fitting and model selection}
+Neural configurations minimize mean squared error on the predictor-fitting partition using AdamW, gradient clipping, a maximum of 60 epochs, and early stopping with patience ten. The masked profile is trained with randomly sampled feasible acquisition subsets. Learning rates $10^{-3}$ and $3\times10^{-4}$ were compared for each mode and profile using fixed seeds 11, 29, and 47. The selection criterion is mean validation MSE over the three seeds; all three selected models are reported on the test sets. All selected MOS profiles use $10^{-3}$, while direct profiles use $3\times10^{-4}$. No test seed was selected post hoc.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[>=Latex,scale=.97,transform shape,
+ source/.style={draw=blue!60!black,rounded corners=2pt,fill=blue!5,align=center,text width=2.6cm,minimum height=.86cm,font=\small},
+ optional/.style={draw=orange!70!black,rounded corners=2pt,fill=orange!7,align=center,text width=2.6cm,minimum height=.86cm,font=\small},
+ encoder/.style={draw=gray!70,rounded corners=2pt,fill=gray!8,align=center,text width=1.55cm,minimum height=.76cm,font=\small},
+ process/.style={draw=gray!70,rounded corners=2pt,fill=gray!8,align=center,text width=1.7cm,minimum height=.92cm,font=\small},
+ output/.style={draw=green!55!black,rounded corners=2pt,fill=green!6,align=center,text width=1.85cm,minimum height=.92cm,font=\small}]
+\node[source] (core) at (0,2.4) {Core values\\and masks};
+\node[optional] (num) at (0,.9) {Optional numeric\\groups};
+\node[source] (overview) at (0,-.9) {C13 overview\\32$\times$32};
+\node[optional] (sat) at (0,-2.4) {Optional imagery\\128$\times$128};
+\node[encoder] (cnn1) at (3.7,-.9) {CNN\\16-D};
+\node[encoder] (cnn2) at (3.7,-2.4) {CNN\\16-D};
+\coordinate (topbus) at (6,2.4);
+\coordinate (bottombus) at (6,-2.4);
+\node[process] (fusion) at (7.7,0) {Feature\\fusion};
+\node[process] (head) at (10.15,0) {MLP\\128 $\to$ 64 $\to$ 1};
+\node[output] (forecast) at (12.7,0) {$H_i+f_\theta(S_i)$\\MOS forecast};
+\draw[->,thick] (overview.east)--(cnn1.west);
+\draw[->,thick] (sat.east)--(cnn2.west);
+\draw[thick] (core.east)--(topbus);
+\draw[thick] (num.east)--(6,.9);
+\draw[thick] (cnn1.east)--(6,-.9);
+\draw[thick] (cnn2.east)--(bottombus);
+\draw[thick] (topbus)--(bottombus);
+\fill[gray!70] (6,2.4) circle (1.2pt);
+\fill[gray!70] (6,.9) circle (1.2pt);
+\fill[gray!70] (6,-.9) circle (1.2pt);
+\fill[gray!70] (6,-2.4) circle (1.2pt);
+\draw[->,thick] (6,0)--(fusion.west);
+\draw[->,thick] (fusion.east)--(head.west);
+\draw[->,thick] (head.east)--(forecast.west);
+\draw[->,blue!55!black] (core.north)--++(0,.65)-|(forecast.north);
+\node[font=\footnotesize,blue!55!black] at (10.8,2.90) {HRRR anchor $H_i$};
+\end{tikzpicture}
+\caption{Information flow in the hybrid MOS predictor. Optional groups enter through acquisition gates and masks; the 16-dimensional satellite embeddings and numerical values are fused before the MLP. The final scalar is an HRRR error correction. The direct model removes the HRRR residual addition.}
+\label{fig:architecture}
+\end{figure}
+
+\section{Budgeted acquisition policy}
+The optional-action set contains three numerical groups at cost 0.05 each and three image actions at cost 1 each. These are configured proxy units. The core and the hybrid's C13 overview are outside the optional budget. Available actions must satisfy the task's permission, prerequisite, non-repetition, and remaining-budget constraints. A state $S$ contains visible values and masks, the set of acquired actions, and remaining budget $b$.
+
+A masked predictor is first fitted and frozen. On a later chronological portion of the 2021--2022 fitting period, the utility-training procedure samples states and evaluates each feasible action. For a target $T_i$ in direct or MOS space, its teacher value is the reduction in squared prediction error
+\begin{equation}
+g_{ia}(S)=\bigl[f_\theta(S)-T_i\bigr]^2-\bigl[f_\theta(S\cup\{a\})-T_i\bigr]^2.
+\label{eq:gain}
+\end{equation}
+
+The teacher may use $T_i$ and the candidate action's revealed value during fitting. The deployed rule has neither the target nor unrevealed action values. A separate standardized ridge regression for each action predicts $\widehat g_a$ from the frozen model's current visible representation and $b$.
+
+At an inference state, the policy selects
+\begin{equation}
+a^*(S,b)=\underset{a\in\mathcal A(S,b)}{\arg\max}\;\frac{\widehat g_a(S,b)}{c_a},
+\label{eq:policy}
+\end{equation}
+
+The policy takes this action only if the largest ratio is positive. It then reveals the selected group, debits its cost, updates the state, and repeats. Otherwise it stops. Static ranking uses each action's training-average gain divided by cost. Random ranking samples a feasible action uniformly. These policies share the frozen masked predictor. Their cost figures exclude repeated evaluation of the prediction head and any mandatory inputs. Equation~\eqref{eq:policy} defines a greedy decision rule; joint interactions among actions and utility-estimation error can prevent globally optimal selection.
+
+\section{Experimental design and evaluation}
+The predictor fitting years are 2021--2022; 2023 is used for model selection and 2024 for testing. Within the fitting years, the first 80\% of unique initialization times train predictors and classical baselines, and the later 20\% train acquisition regressors. Verification windows crossing split boundaries are purged. IML and LBF contribute no cases to predictor or policy fitting. Their 2024 cases form a separate spatial test. Figure~\ref{fig:timeline} displays these partitions.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=.92\linewidth]{split_timeline.png}
+\caption{Chronological division of the experiment. The 80/20 predictor--policy boundary applies to unique initialization times within 2021--2022; boundary purging and actual case counts are not represented by the bar widths. IML and LBF are withheld from all fitting.}
+\label{fig:timeline}
+\end{figure}
+
+Baselines are raw HRRR, persistence from the current station report, seasonal/hourly climatology, station--lead mean-bias MOS, linear and ridge MOS, and a Gaussian-process MOS baseline fitted on at most 2,000 fixed training cases. The GP result reflects this subsampled fit. The study does not include an external operational MOS system. Each evaluated model uses the same cohort of labelled cases with available HRRR and current-station inputs within a split. The temporal 2024 test contains 28,835 cases across ten stations; the excluded-station test contains 5,620 cases across IML and LBF.
+
+We report RMSE, MAE, mean error, and mean optional cost. Neural tables give the mean RMSE and sample standard deviation across three training seeds. To account partly for weather dependence across stations and leads, the original evaluation also used 500 paired bootstrap resamples of seven-day blocks for each seed. The resulting intervals apply to the RMSE difference between raw HRRR and that seed's model on the same cases. They are not intervals for a difference between two neural architectures; no multiple-comparison adjustment is applied.
+
+\section{Results}
+\subsection{Aggregate forecast skill}
+Table~\ref{tab:overall} compares HRRR, statistical corrections, and selected neural MOS configurations. Neural results are averages over three seeds. On the temporal test, the numerical MOS model reduces RMSE by 0.194\,\degC\ relative to HRRR, an 8.4\% reduction. At the two withheld stations, the C13 overview hybrid reduces RMSE by 0.190\,\degC, or 8.2\%. The overview's numerical advantage over the numerical-only network on the spatial slice is descriptive; the report does not provide a paired model-to-model interval for that difference.
+
+\begin{table}[H]
+\centering\small
+\caption{2024 forecast RMSE and mean optional cost. The $\pm$ term is the sample standard deviation across three neural training seeds; statistical baselines have one fit. The masked policy row gives actual cost for temporal/spatial tests at cap 3.15.}
+\label{tab:overall}
+\begin{tabular}{@{}lccc@{}}\toprule
+Method & Temporal RMSE (\degC) & Withheld-station RMSE (\degC) & Mean cost\\\midrule
+Raw HRRR & 2.302 & 2.315 & 0\\
+Station--lead bias MOS & 2.233 & 2.250 & 0\\
+Subset GP MOS & 2.224 & 2.270 & 0.15\\
+Numerical neural MOS & 2.108 $\pm$ 0.004 & 2.217 $\pm$ 0.032 & 0.15\\
+C13 overview neural MOS & 2.134 $\pm$ 0.011 & 2.126 $\pm$ 0.017 & 0.15\\
+Full hybrid neural MOS & 2.135 $\pm$ 0.013 & 2.145 $\pm$ 0.038 & 3.15\\
+Masked learned MOS, cap 3.15 & 2.156 $\pm$ 0.006 & 2.145 $\pm$ 0.019 & 1.85 / 1.91\\\bottomrule
+\end{tabular}
+\end{table}
+
+The direct overview hybrid achieves 4.047\,\degC\ RMSE on the temporal test and 4.100\,\degC\ at the withheld stations. Persistence scores 9.302/9.541\,\degC\ and climatology 5.503/5.634\,\degC\ on the same two splits. HRRR is a strong anchor for this task: residual models retain its weather-scale information while learning local correction. The full hybrid's aggregate RMSE is close to the overview model, despite its much higher optional cost. This comparison gives little support for requiring all optional crops at inference.
+
+For the temporal numerical MOS model, the three seed-specific seven-day block intervals for RMSE gain over HRRR are [0.171, 0.219], [0.166, 0.215], and [0.172, 0.222]\,\degC. For the spatial C13 overview model, the corresponding intervals are [0.150, 0.238], [0.128, 0.216], and [0.160, 0.250]\,\degC. Under this block scheme the gains over HRRR remain positive. These intervals do not resolve the ordering among neural MOS, bias MOS, and subset GP.
+\subsection{Lead, season, and station structure}
+Table~\ref{tab:leads} gives RMSE by forecast horizon. The temporal numerical MOS model improves on HRRR at all four leads, with absolute gains of approximately 0.20, 0.21, 0.17, and 0.20\,\degC. On the withheld stations, the overview model's largest absolute gains occur at 6 and 12 hours. Lead-specific comparisons of overview and numerical MOS have no paired uncertainty analysis, so we treat their ordering as a diagnostic pattern.
+
+\begin{table}[H]
+\centering\small
+\caption{RMSE (\degC) by forecast lead. Neural entries average the three selected seeds; cases and HRRR reference values are shared within each test split.}
+\label{tab:leads}
+\begin{tabular}{@{}rcccccc@{}}\toprule
+ & \multicolumn{3}{c}{Temporal test} & \multicolumn{3}{c}{Withheld stations}\\
+Lead & HRRR & Numerical MOS & Overview MOS & HRRR & Numerical MOS & Overview MOS\\\midrule
+6 h & 1.972 & 1.769 & 1.762 & 2.158 & 2.073 & 1.903\\
+12 h & 2.234 & 2.023 & 2.042 & 2.176 & 2.128 & 1.985\\
+24 h & 2.288 & 2.121 & 2.158 & 2.229 & 2.094 & 2.061\\
+48 h & 2.663 & 2.462 & 2.506 & 2.665 & 2.542 & 2.506\\\bottomrule
+\end{tabular}
+\end{table}
+
+Seasonal summaries in Figure~\ref{fig:seasons} reveal a weakness hidden by aggregate scores. At the two withheld stations during DJF, the numerical MOS model has 2.423\,\degC\ RMSE, exceeding HRRR's 2.378\,\degC. The overview model scores 2.230\,\degC\ in that subset. The difference is consistent with useful satellite context under these conditions, but changes in training geometry and regularization could also contribute. The experiment does not isolate a physical mechanism learned by the CNN.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.94\linewidth]{season_comparison.png}
+\caption{Seasonal RMSE on temporal and withheld-station tests. Bars for neural models are averages of three seed-specific RMSE values; the same 2024 cases underpin each model within a split and season. Seasonal bars have different sample sizes.}
+\label{fig:seasons}
+\end{figure}
+
+Station variation provides another view of transfer. At IML, HRRR, numerical MOS, and overview MOS score 2.206, 2.013, and 1.963\,\degC; at LBF the corresponding values are 2.419, 2.401, and 2.275\,\degC. The numerical correction transfers substantially better to IML than LBF, whereas the overview performs better at both. Figure~\ref{fig:stationgain} gives the gains at each station. This station-level display should not be read as twelve independent generalization experiments: all stations share years and weather regimes, and only two were excluded from fitting.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.96\linewidth]{station_improvements.png}
+\caption{Station-level RMSE gain relative to raw HRRR, calculated as HRRR RMSE minus the model's mean RMSE over seeds. Positive values indicate improvement. The right panel contains only IML and LBF, which were excluded from all fitting.}
+\label{fig:stationgain}
+\end{figure}
+
+\subsection{Acquisition accuracy and spending}
+At zero optional cost the masked MOS predictor obtains 2.176\,\degC\ temporal RMSE and 2.161\,\degC\ on the withheld stations. The learned policy reaches approximately 2.155--2.156\,\degC\ temporally at caps 2.15--3.15, spending 1.67--1.85 proxy units on average. Its improvement with more information is modest. Random acquisition gives approximately 2.151\,\degC\ at cap 3.15 on the temporal test and 2.137\,\degC\ on the withheld stations. The random policy uses more optional cost at that cap, but it also scores at least as well as learned acquisition at comparable average spending in the reported summaries.
+
+Figure~\ref{fig:tradeoff} places masked-policy points at actual average spending and includes the fixed numerical and overview configurations. The latter achieve lower RMSE with the stated cost convention. This ordering is relevant to the practical decision of whether to deploy a sequential selector. The comparison remains limited by the proxy: the mandatory overview and policy's repeated forward passes do not contribute to optional cost. The experiment does not demonstrate measured latency savings.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.94\linewidth]{budget_tradeoff.png}
+\caption{RMSE versus actual average optional proxy cost. Curves connect the masked model's five budget caps in increasing cost order; standalone symbols denote fixed numerical and overview MOS configurations. Costs exclude mandatory inputs and policy overhead.}
+\label{fig:tradeoff}
+\end{figure}
+
+\section{Discussion}
+\subsection{What the residual formulation contributes}
+The largest separation in this experiment is between direct temperature prediction and HRRR error correction. The direct overview hybrid improves greatly on persistence and climatology, yet its approximately 4\,\degC\ RMSE is much worse than HRRR itself. MOS starts with the forecast produced by a numerical model and allocates its learned capacity to errors that can be inferred from local context. This provides a plausible explanation for the observed gap. It also suggests a deployment principle: improvements should be assessed against the operational forecast already available, not only against a naive observational baseline. The study does not prove that every conceivable direct architecture would underperform MOS.
+
+\subsection{Interpreting the satellite comparisons}
+The overview profile performs best on the two excluded stations, particularly in winter and at short leads, while the numerical profile performs best on the ten-station temporal test. The full hybrid's additional image crops do not produce a consistent aggregate gain. Several explanations remain compatible with these results: coarse cloud-field context may contain useful information, optional high-resolution crops may add redundant or difficult-to-learn signal, or the training sample and regularization may favour the smaller profile. The current experiment cannot distinguish these mechanisms. A targeted ablation could hold parameter count and fitting protocol fixed while varying only image content, resolution, or spatial footprint, followed by paired evaluation on a new holdout.
+
+The two withheld sites lie within the studied region; neither is an arbitrary selected point in a continental domain. The spatial test therefore probes transfer to two specified station histories. It provides no estimate of performance in locations without the necessary local observation inputs. Furthermore, model fitting used GOES-16 scenes whereas the contemporary GUI requests GOES-19. Cross-platform and future-year skill have not been evaluated. The 2025 source-check imagery in Figure~\ref{fig:goes2025} confirms a preprocessing pathway, not forecast accuracy in 2025.
+
+\subsection{What the acquisition experiment establishes}
+Acquisition masks and costs are explicit in the architecture, and the learned rule generally spends below its nominal cap. The observed decrease from the masked model's zero-action error shows that optional inputs can help that particular predictor. It does not establish that the learned rule makes better choices than simpler policies. At the available budget points, random acquisition is competitive and fixed configurations are more accurate. A stronger acquisition study would measure actual bytes transferred, decoding and GPU time, count repeated model evaluations, and construct paired per-case comparisons at genuinely matched resource usage. The utility model's estimated marginal gains could then be tested for calibration and stability across weather regimes.
+
+\subsection{Statistical and operational limitations}
+The 2024 test spans one calendar year, and its thousands of rows are correlated through shared synoptic events, stations, cycles, and overlapping lead verifications. The seven-day paired block bootstrap is appropriate for a limited model-versus-HRRR comparison under its chosen resampling unit, but it does not characterize future-year variation or the difference between two candidate neural models. The three training seeds characterize optimization variation under a fixed dataset. Multiple lead, season, station, and model contrasts were examined without multiplicity correction; patterns from these subgroup plots should guide future tests rather than serve as stand-alone discovery claims.
+
+Retrospective timing checks enforce a coherent information cut-off, yet the historical station and model product arrival histories are approximated. Source availability failures and the accepted quality policy further define which examples reach evaluation. Live forecasts require monitoring of missing inputs, publication delays, calibration drift, and satellite-platform changes. The desktop GUI demonstrates inference with exported learned weights, but operational reliability and arbitrary-location performance are outside the evidence presented here.
+
+\section{Conclusion}
+The primary empirical result is a reproducible improvement from neural residual correction of HRRR temperature forecasts in the specified 2024 temporal test. The numerical MOS MLP reduces RMSE from 2.302 to 2.108\,\degC\ across ten evaluated stations. On two stations withheld from fitting, the coarse C13 overview hybrid reduces HRRR RMSE from 2.315 to 2.126\,\degC. These gains over raw HRRR persist across the reported seed-specific paired block intervals. The result is strongest as evidence for the usefulness of MOS correction on this archive; the model ordering among MOS alternatives is less certain.
+
+The satellite and acquisition findings place useful constraints on future work. Image information shows a promising spatial and winter pattern, yet adding larger optional crops did not improve aggregate skill. The learned acquisition rule reduced the masked predictor's error with additional features but did not outperform the simple fixed models or demonstrate an efficiency gain over random selection under the proxy cost. Thus model complexity, imagery resolution, and sequential selection should be justified by a comparison that measures their incremental value and real computational cost.
+
+The next confirmatory study should freeze a small set of comparisons before accessing a new holdout. Priority tests are a paired numerical-versus-overview analysis across new stations and years, an image-content ablation with controlled capacity, and an acquisition benchmark with measured latency and data transfer. Replaying historically observed product-arrival times would also narrow the gap between retrospective and live inference. A continental graph model is a separate methodological extension; because the present 2024 metrics have already informed research choices, it needs an independent evaluation period.
+
+\section*{Data and code availability}
+The project release provides preprocessing and training code, experiment configurations, 24 portable PyTorch model exports, summary metrics, figure-generation scripts, and small source-check examples. The frozen data identity for the experiment is \texttt{351520bcd580abf070a5}. Aggregate results can be checked against \texttt{results/metrics\_across\_seeds.csv}, the subgroup metric files, and \texttt{selected.json}. The full historical source fields and per-case predictions are not part of this compact release. Reconstructing the archive and recalculating bootstrap intervals require the documented source imports and evaluation pipeline.
+
+\begin{thebibliography}{9}
+\bibitem{hrrr} NOAA Global Systems Laboratory, ``High-Resolution Rapid Refresh (HRRR),'' \url{https://rapidrefresh.noaa.gov/hrrr/}.
+\bibitem{abi} NOAA/NESDIS, ``ABI Scan Mode Information and Channel Summary,'' \url{https://www.nesdis.noaa.gov/our-satellites/currently-flying/goes-east-west/abi-scan-mode-information-and-channel-summary}.
+\bibitem{iem} Iowa Environmental Mesonet, ``Download ASOS/AWOS/METAR Data,'' \url{https://mesonet.agron.iastate.edu/request/download.phtml}.
+\end{thebibliography}
+
+\end{document}
